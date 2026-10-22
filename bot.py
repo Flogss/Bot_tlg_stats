@@ -22,7 +22,7 @@ from telegram import (
 from telegram.constants import ChatType
 from telegram.ext import Application, CommandHandler, ContextTypes
 
-from card import Entry, format_eur, render, warmup
+from card import Entry, format_eur, render, rend_memoire, warmup
 
 load_dotenv()
 
@@ -154,7 +154,11 @@ async def fetch_avatar(context: ContextTypes.DEFAULT_TYPE, user_id: int) -> byte
             avatar = bytes(await file.download_as_bytearray())
     except Exception as e:
         log.info("Pas d'avatar pour %s : %s", user_id, e)
-    _avatar_cache[user_id] = (time.monotonic(), avatar)
+    maintenant = time.monotonic()
+    # les photos expirées quittent la mémoire (avant, elles y restaient toutes)
+    for uid in [u for u, (t, _) in _avatar_cache.items() if maintenant - t >= AVATAR_TTL]:
+        del _avatar_cache[uid]
+    _avatar_cache[user_id] = (maintenant, avatar)
     return avatar
 
 
@@ -168,6 +172,9 @@ async def build_card(context: ContextTypes.DEFAULT_TYPE, data: dict) -> tuple[by
         for i, (uid, u) in enumerate(users)
     ]
     image = await asyncio.to_thread(render, entries, total)
+    # les photos et l'image de travail sont rendues au système (sous Linux)
+    del avatars, entries
+    await asyncio.to_thread(rend_memoire)
     return image, total, users
 
 

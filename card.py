@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
+import gc
 import io
 import os
+import sys
 import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
@@ -35,7 +39,9 @@ def _cmap(filename: str) -> frozenset[int]:
     return frozenset(TTFont(os.path.join(FONT_DIR, filename), lazy=True).getBestCmap())
 
 
-@lru_cache(maxsize=None)
+# (borne : chaque taille de chaque police est un objet FreeType en memoire ;
+# les tailles varient avec la longueur des pseudos)
+@lru_cache(maxsize=40)
 def _truetype(filename: str, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(os.path.join(FONT_DIR, filename), size)
 
@@ -121,17 +127,27 @@ def _gradient(w: int, h: int, top: tuple, bottom: tuple) -> Image.Image:
     return base.resize((w, h), Image.BICUBIC)
 
 
-@lru_cache(maxsize=64)
-def _glow_sprite(radius: int, color: tuple, alpha: int) -> Image.Image:
+_K_GLOW = 4
+
+
+@lru_cache(maxsize=32)
+def _glow_flou(radius: int, color: tuple, alpha: int) -> Image.Image:
     # le flou est calculé en basse résolution puis agrandi : visuellement identique, bien plus rapide
-    k = 4
+    k = _K_GLOW
     pad = radius // k
     r = radius // k
     n = 2 * (r + 2 * pad)
     layer = Image.new("RGBA", (n, n), color + (0,))
     ImageDraw.Draw(layer).ellipse((2 * pad, 2 * pad, 2 * pad + 2 * r, 2 * pad + 2 * r), fill=color + (alpha,))
-    layer = layer.filter(ImageFilter.GaussianBlur(max(1, r // 2)))
-    return layer.resize((n * k, n * k), Image.BILINEAR)
+    return layer.filter(ImageFilter.GaussianBlur(max(1, r // 2)))
+
+
+def _glow_sprite(radius: int, color: tuple, alpha: int) -> Image.Image:
+    # Seul le petit calque flou est garde en memoire (quelques centaines de Ko) ;
+    # l'agrandi (jusqu'a 15 Mo pour le grand halo du fond) est refait a chaque
+    # fois : avant, une soixantaine pouvaient rester en memoire pour toujours.
+    petit = _glow_flou(radius, color, alpha)
+    return petit.resize((petit.width * _K_GLOW, petit.height * _K_GLOW), Image.BILINEAR)
 
 
 def _glow(img: Image.Image, center: tuple[int, int], radius: int, color: tuple, alpha: int) -> None:
@@ -203,7 +219,8 @@ def _crown(draw: ImageDraw.ImageDraw, cx: int, bottom: int, w: int) -> None:
     draw.rectangle((x0, bottom - h * 0.16, x1, bottom), fill=(232, 170, 40))
 
 
-@lru_cache(maxsize=16)
+# (le fond pleine taille, ~3 à 6 Mo : les deux derniers seulement, au lieu de 16)
+@lru_cache(maxsize=2)
 def _background(height: int, header_h: int) -> Image.Image:
     img = _gradient(WIDTH, height, (30, 16, 64), (10, 10, 28))
     _glow(img, (160, 120), 260, (140, 82, 255), 120)
@@ -216,6 +233,30 @@ def warmup() -> None:
     """Précharge polices et fonds pour que la première image soit rapide."""
     for n in (0, 1, 3, 10):
         render([Entry(f"x{i}", 1) for i in range(n)], n)
+    rend_memoire()
+
+
+# --- Rendre au système la mémoire des images ---------------------------------
+# Une image se dessine dans un fil à part (asyncio.to_thread) : sous Linux, la
+# mémoire libérée y reste réservée par l'allocateur (une zone par fil), et le
+# processus ne redescend jamais. On limite les zones à deux et on rend la
+# mémoire libre après chaque image. Sans effet hors Linux.
+_libc = None
+if sys.platform.startswith("linux"):
+    try:
+        _libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6")
+        _libc.mallopt(-8, 2)  # M_ARENA_MAX = 2
+    except Exception:
+        _libc = None
+
+
+def rend_memoire() -> None:
+    gc.collect()
+    if _libc is not None:
+        try:
+            _libc.malloc_trim(0)
+        except Exception:
+            pass
 
 
 def render(entries: list[Entry], total: float, title: str = "CAGNOTTE") -> bytes:
