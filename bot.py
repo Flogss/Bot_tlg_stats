@@ -42,7 +42,7 @@ PUBLIC_COMMANDS = [
     BotCommand("top", "Ajouter un montant : /top 50"),
     BotCommand("cagnotte", "Voir la cagnotte et le classement"),
     BotCommand("aide", "Afficher l'aide"),
-    BotCommand("prix", "Prix par personne : 600 € / (membres - 1)"),
+    BotCommand("prix", "Prix par personne : 500 € / (membres - 1)"),
 ]
 ADMIN_COMMANDS = PUBLIC_COMMANDS + [
     BotCommand("solde", "Admin : fixer le solde d'un utilisateur"),
@@ -51,7 +51,7 @@ ADMIN_COMMANDS = PUBLIC_COMMANDS + [
     BotCommand("reset", "Admin : remettre la cagnotte à zéro"),
 ]
 
-PRIX_TOTAL = 600
+PRIX_TOTAL = 500
 # l'ID donné (5635173250) sous ses deux formes Telegram : groupe simple ou supergroupe
 PRIX_CHATS = {-5635173250, -1005635173250}  # ancien groupe : /prix et l'ancienne cagnotte
 NOUVEAU_CHATS = {-5343914588, -1005343914588}  # 2e groupe : image noir et or, cagnotte à part
@@ -238,7 +238,7 @@ HELP_TEXT = (
     "💰 <b>Bot Cagnotte</b>\n\n"
     "/top <i>montant</i> — ajoute ton montant (ex : <code>/top 25,50</code>)\n"
     "/cagnotte — affiche la cagnotte et le classement\n"
-    "/prix — 600 € divisés par (membres − 1)\n"
+    "/prix — 500 € divisés par (membres − 1)\n"
 )
 ADMIN_HELP = (
     "\n🔐 <b>Admin</b> (en réponse à un message, ou avec @pseudo / ID) :\n"
