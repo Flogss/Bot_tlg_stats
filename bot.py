@@ -51,6 +51,10 @@ ADMIN_COMMANDS = PUBLIC_COMMANDS + [
     BotCommand("reset", "Admin : remettre la cagnotte à zéro"),
 ]
 
+PRIX_TOTAL = 600
+# l'ID donné (5635173250) sous ses deux formes Telegram : groupe simple ou supergroupe
+PRIX_CHATS = {-5635173250, -1005635173250}
+
 _lock = asyncio.Lock()
 _admin_scoped_chats: set[int] = set()
 
@@ -61,7 +65,16 @@ def load() -> dict:
     if not os.path.exists(DATA_FILE):
         return {"chats": {}}
     with open(DATA_FILE, encoding="utf-8") as f:
-        return json.load(f)
+        data = json.load(f)
+    # réparation unique : la version précédente a donné l'ancienne cagnotte au groupe 5635173250,
+    # elle doit revenir à l'autre groupe -> on la remet de côté.
+    if not data.get("repare_ancienne"):
+        for cid in PRIX_CHATS:
+            moved = data.get("chats", {}).pop(str(cid), None)
+            if moved and "users" not in data:
+                data["users"] = moved["users"]
+        data["repare_ancienne"] = True
+    return data
 
 
 def save(data: dict) -> None:
@@ -74,8 +87,9 @@ def save(data: dict) -> None:
 def chat_data(data: dict, chat_id: int) -> dict:
     """Stats propres à chaque groupe : data["chats"][id] = {"users": {...}}."""
     chats = data.setdefault("chats", {})
-    # ancienne version (une seule cagnotte) : elle revient au premier groupe qui utilise le bot
-    if str(chat_id) not in chats and "users" in data and chat_id < 0:
+    # ancienne version (une seule cagnotte) : elle revient à l'autre groupe (pas 5635173250),
+    # même s'il a déjà une cagnotte vide
+    if "users" in data and chat_id < 0 and chat_id not in PRIX_CHATS and not chats.get(str(chat_id), {}).get("users"):
         chats[str(chat_id)] = {"users": data.pop("users")}
     return chats.setdefault(str(chat_id), {"users": {}})
 
@@ -172,7 +186,7 @@ async def fetch_avatar(context: ContextTypes.DEFAULT_TYPE, user_id: int) -> byte
     return avatar
 
 
-async def build_card(context: ContextTypes.DEFAULT_TYPE, data: dict) -> tuple[bytes, float, list]:
+async def build_card(context: ContextTypes.DEFAULT_TYPE, data: dict, chat_id: int) -> tuple[bytes, float, list]:
     users = [(uid, u) for uid, u in data["users"].items() if u.get("amount", 0) != 0]
     users.sort(key=lambda x: x[1]["amount"], reverse=True)
     total = sum(u["amount"] for _, u in users)
@@ -181,7 +195,8 @@ async def build_card(context: ContextTypes.DEFAULT_TYPE, data: dict) -> tuple[by
         Entry(u.get("name", uid), u["amount"], avatars[i] if i < len(avatars) else None)
         for i, (uid, u) in enumerate(users)
     ]
-    image = await asyncio.to_thread(render, entries, total)
+    theme = "luxe" if chat_id in PRIX_CHATS else "violet"
+    image = await asyncio.to_thread(render, entries, total, "CAGNOTTE", theme)
     # les photos et l'image de travail sont rendues au système (sous Linux)
     del avatars, entries
     await asyncio.to_thread(rend_memoire)
@@ -246,7 +261,7 @@ async def cmd_top(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         save(data)
 
     await context.bot.send_chat_action(update.effective_chat.id, "upload_photo")
-    image, total, _ = await build_card(context, cd)
+    image, total, _ = await build_card(context, cd, update.effective_chat.id)
     await msg.reply_photo(
         image,
         caption=f"✅ <b>+{format_eur(amount)}</b> pour {html.escape(rec['name'])} · "
@@ -262,17 +277,12 @@ async def cmd_cagnotte(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         cd = chat_data(data, update.effective_chat.id)
         save(data)
     await context.bot.send_chat_action(update.effective_chat.id, "upload_photo")
-    image, total, users = await build_card(context, cd)
+    image, total, users = await build_card(context, cd, update.effective_chat.id)
 
     caption = f"💰 Cagnotte : <b>{format_eur(total)}</b>"
     if users:
         caption += f"\n👑 En tête : <b>{html.escape(users[0][1].get('name', ''))}</b> ({format_eur(users[0][1]['amount'])})"
     await update.effective_message.reply_photo(image, caption=caption, parse_mode="HTML")
-
-
-PRIX_TOTAL = 600
-# l'ID donné (5635173250) sous ses deux formes Telegram : groupe simple ou supergroupe
-PRIX_CHATS = {-5635173250, -1005635173250}
 
 
 def prix_par_personne(membres: int) -> float | None:

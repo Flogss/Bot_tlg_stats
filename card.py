@@ -25,6 +25,24 @@ WHITE = (255, 255, 255)
 MUTED = (168, 160, 200)
 MEDAL_COLORS = [GOLD, SILVER, BRONZE]
 
+# Direction artistique par groupe : fond (haut, bas), halos (x, y, rayon, couleur, alpha),
+# accent (avatars sans photo, anneaux du classement), barres, texte secondaire.
+# Les positions de halo "x" négatives partent du bord droit, "y" None = sous l'en-tête.
+THEMES = {
+    "violet": {
+        "bg": ((30, 16, 64), (10, 10, 28)),
+        "glows": [(160, 120, 260, (140, 82, 255), 120), (-120, 420, 280, (255, 90, 170), 70),
+                  (540, None, 320, (255, 200, 80), 45)],
+        "accent": (124, 92, 255), "bar": (150, 110, 255), "muted": MUTED,
+    },
+    "luxe": {
+        "bg": ((26, 21, 12), (3, 3, 3)),
+        "glows": [(160, 110, 260, (214, 168, 70), 70), (-120, 420, 280, (150, 110, 40), 45),
+                  (540, None, 320, (255, 204, 77), 40)],
+        "accent": (176, 134, 48), "bar": (222, 178, 76), "muted": (200, 182, 140),
+    },
+}
+
 FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 # Police principale puis polices de secours, testées caractère par caractère
 # (petites capitales ꜰᴇᴜʀ, lettres mathématiques 𝘃𝟮 𝗯𝗶𝗼, emojis…).
@@ -165,7 +183,7 @@ def _initials_avatar(name: str, size: int, color: tuple) -> Image.Image:
     return img
 
 
-def _circle_avatar(entry: Entry, size: int, ring: tuple, ring_w: int) -> Image.Image:
+def _circle_avatar(entry: Entry, size: int, ring: tuple, ring_w: int, fond: tuple = (124, 92, 255)) -> Image.Image:
     """Avatar rond avec anneau coloré, anti-aliasé."""
     big = size * SS
     src = None
@@ -175,7 +193,7 @@ def _circle_avatar(entry: Entry, size: int, ring: tuple, ring_w: int) -> Image.I
         except Exception:
             src = None
     if src is None:
-        src = _initials_avatar(entry.name, big, (124, 92, 255))
+        src = _initials_avatar(entry.name, big, fond)
     # recadrage carré centré
     s = min(src.size)
     left, top = (src.width - s) // 2, (src.height - s) // 2
@@ -221,11 +239,11 @@ def _crown(draw: ImageDraw.ImageDraw, cx: int, bottom: int, w: int) -> None:
 
 # (le fond pleine taille, ~3 à 6 Mo : les deux derniers seulement, au lieu de 16)
 @lru_cache(maxsize=2)
-def _background(height: int, header_h: int) -> Image.Image:
-    img = _gradient(WIDTH, height, (30, 16, 64), (10, 10, 28))
-    _glow(img, (160, 120), 260, (140, 82, 255), 120)
-    _glow(img, (WIDTH - 120, 420), 280, (255, 90, 170), 70)
-    _glow(img, (WIDTH // 2, header_h + 200), 320, (255, 200, 80), 45)
+def _background(height: int, header_h: int, theme: str = "violet") -> Image.Image:
+    t = THEMES[theme]
+    img = _gradient(WIDTH, height, *t["bg"])
+    for x, y, radius, color, alpha in t["glows"]:
+        _glow(img, (WIDTH + x if x < 0 else x, header_h + 200 if y is None else y), radius, color, alpha)
     return img
 
 
@@ -259,7 +277,9 @@ def rend_memoire() -> None:
             pass
 
 
-def render(entries: list[Entry], total: float, title: str = "CAGNOTTE") -> bytes:
+def render(entries: list[Entry], total: float, title: str = "CAGNOTTE", theme: str = "violet") -> bytes:
+    t = THEMES[theme]
+    muted = t["muted"]
     entries = sorted(entries, key=lambda e: e.amount, reverse=True)
     podium = entries[:3]
     rest = entries[3:10]
@@ -271,13 +291,13 @@ def render(entries: list[Entry], total: float, title: str = "CAGNOTTE") -> bytes
     footer_h = 90
     height = header_h + podium_h + rest_h + footer_h
 
-    img = _background(height, header_h).copy()
+    img = _background(height, header_h, theme).copy()
     d = ImageDraw.Draw(img, "RGBA")
 
     # --- En-tête ---
     f_title = _font(44)
     spaced = "  ".join(title.upper())
-    _text(d, (WIDTH / 2, 88), spaced, font=f_title, fill=MUTED, anchor="mm")
+    _text(d, (WIDTH / 2, 88), spaced, font=f_title, fill=muted, anchor="mm")
     f_total = _font(132, "black")
     total_txt = format_eur(total)
     while _width(total_txt, f_total) > WIDTH - 120 and f_total.size > 60:
@@ -300,7 +320,7 @@ def render(entries: list[Entry], total: float, title: str = "CAGNOTTE") -> bytes
     # --- Podium ---
     y0 = header_h
     if not podium:
-        _text(d, (WIDTH / 2, y0 + 70), "Aucune contribution pour l'instant", font=_font(38), fill=MUTED, anchor="mm")
+        _text(d, (WIDTH / 2, y0 + 70), "Aucune contribution pour l'instant", font=_font(38), fill=muted, anchor="mm")
     else:
         # ordre visuel : 2e - 1er - 3e
         slots = {0: (WIDTH // 2, 240, 0), 1: (WIDTH // 2 - 330, 190, 70), 2: (WIDTH // 2 + 330, 170, 95)}
@@ -335,7 +355,7 @@ def render(entries: list[Entry], total: float, title: str = "CAGNOTTE") -> bytes
             av_bottom = box[1] - 118
             av_top = av_bottom - size
             _glow(img, (cx, av_top + size // 2), size // 2 + 30, color, 90)
-            av = _circle_avatar(entry, size, color, 8 if rank == 0 else 6)
+            av = _circle_avatar(entry, size, color, 8 if rank == 0 else 6, t["accent"])
             img.paste(av, (cx - size // 2, av_top), av)
             d = ImageDraw.Draw(img, "RGBA")
             if rank == 0:
@@ -352,8 +372,8 @@ def render(entries: list[Entry], total: float, title: str = "CAGNOTTE") -> bytes
             box = (60, y, WIDTH - 60, y + row_h - 18)
             d.rounded_rectangle(box, radius=24, fill=(255, 255, 255, 20), outline=(255, 255, 255, 38), width=2)
             cy = (box[1] + box[3]) // 2
-            _text(d, (112, cy), f"{i}", font=f_rank, fill=MUTED, anchor="mm")
-            av = _circle_avatar(entry, 62, (124, 92, 255), 3)
+            _text(d, (112, cy), f"{i}", font=f_rank, fill=muted, anchor="mm")
+            av = _circle_avatar(entry, 62, t["accent"], 3, t["accent"])
             img.paste(av, (160, cy - 31), av)
             d = ImageDraw.Draw(img, "RGBA")
             amt = format_eur(entry.amount)
@@ -364,13 +384,13 @@ def render(entries: list[Entry], total: float, title: str = "CAGNOTTE") -> bytes
             bar_x0, bar_x1, bar_y = 244, WIDTH - 96, cy + 22
             d.rounded_rectangle((bar_x0, bar_y, bar_x1, bar_y + 8), radius=4, fill=(255, 255, 255, 30))
             ratio = max(0.02, min(1.0, entry.amount / top_amount)) if top_amount > 0 else 0.02
-            d.rounded_rectangle((bar_x0, bar_y, bar_x0 + (bar_x1 - bar_x0) * ratio, bar_y + 8), radius=4, fill=(150, 110, 255))
+            d.rounded_rectangle((bar_x0, bar_y, bar_x0 + (bar_x1 - bar_x0) * ratio, bar_y + 8), radius=4, fill=t["bar"])
             y += row_h
 
     # --- Pied de page ---
     extra = len(entries) - 10
     footer = f"+ {extra} autre{'s' if extra > 1 else ''} participant{'s' if extra > 1 else ''}" if extra > 0 else "/top <montant> pour participer"
-    _text(d, (WIDTH / 2, height - footer_h / 2), footer, font=_font(28), fill=MUTED, anchor="mm")
+    _text(d, (WIDTH / 2, height - footer_h / 2), footer, font=_font(28), fill=muted, anchor="mm")
 
     out = io.BytesIO()
     img.save(out, format="JPEG", quality=93, subsampling=0)
