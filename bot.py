@@ -53,7 +53,8 @@ ADMIN_COMMANDS = PUBLIC_COMMANDS + [
 
 PRIX_TOTAL = 600
 # l'ID donné (5635173250) sous ses deux formes Telegram : groupe simple ou supergroupe
-PRIX_CHATS = {-5635173250, -1005635173250}
+PRIX_CHATS = {-5635173250, -1005635173250}  # ancien groupe : /prix et l'ancienne cagnotte
+NOUVEAU_CHATS = {-5343914588, -1005343914588}  # 2e groupe : image noir et or, cagnotte à part
 
 _lock = asyncio.Lock()
 _admin_scoped_chats: set[int] = set()
@@ -66,15 +67,27 @@ def load() -> dict:
         return {"chats": {}}
     with open(DATA_FILE, encoding="utf-8") as f:
         data = json.load(f)
-    # réparation unique : la version précédente a donné l'ancienne cagnotte au groupe 5635173250,
-    # elle doit revenir à l'autre groupe -> on la remet de côté.
-    if not data.get("repare_ancienne"):
-        for cid in PRIX_CHATS:
-            moved = data.get("chats", {}).pop(str(cid), None)
-            if moved and "users" not in data:
-                data["users"] = moved["users"]
-        data["repare_ancienne"] = True
+    # réparation unique : les versions précédentes ont pu mettre l'ancienne cagnotte de côté ou
+    # dans le groupe 5343914588 ; tout revient au groupe 5635173250 (via chat_data).
+    if not data.get("repare_v3"):
+        chats = data.setdefault("chats", {})
+        ancienne = data.pop("users", {})
+        for cid in NOUVEAU_CHATS:
+            if str(cid) in chats:
+                fusionner(ancienne, chats.pop(str(cid))["users"])
+        if ancienne:
+            data["users"] = ancienne
+        data["repare_v3"] = True
     return data
+
+
+def fusionner(dst: dict, src: dict) -> None:
+    """Ajoute les montants de src dans dst (même utilisateur = montants additionnés)."""
+    for uid, rec in src.items():
+        if uid in dst:
+            dst[uid]["amount"] = round(dst[uid].get("amount", 0) + rec.get("amount", 0), 2)
+        else:
+            dst[uid] = rec
 
 
 def save(data: dict) -> None:
@@ -87,11 +100,11 @@ def save(data: dict) -> None:
 def chat_data(data: dict, chat_id: int) -> dict:
     """Stats propres à chaque groupe : data["chats"][id] = {"users": {...}}."""
     chats = data.setdefault("chats", {})
-    # ancienne version (une seule cagnotte) : elle revient à l'autre groupe (pas 5635173250),
-    # même s'il a déjà une cagnotte vide
-    if "users" in data and chat_id < 0 and chat_id not in PRIX_CHATS and not chats.get(str(chat_id), {}).get("users"):
-        chats[str(chat_id)] = {"users": data.pop("users")}
-    return chats.setdefault(str(chat_id), {"users": {}})
+    cd = chats.setdefault(str(chat_id), {"users": {}})
+    # ancienne version (une seule cagnotte) : elle revient au groupe 5635173250
+    if "users" in data and chat_id in PRIX_CHATS:
+        fusionner(cd["users"], data.pop("users"))
+    return cd
 
 
 def display_name(user: User) -> str:
@@ -195,7 +208,7 @@ async def build_card(context: ContextTypes.DEFAULT_TYPE, data: dict, chat_id: in
         Entry(u.get("name", uid), u["amount"], avatars[i] if i < len(avatars) else None)
         for i, (uid, u) in enumerate(users)
     ]
-    theme = "luxe" if chat_id in PRIX_CHATS else "violet"
+    theme = "luxe" if chat_id in NOUVEAU_CHATS else "violet"
     image = await asyncio.to_thread(render, entries, total, "CAGNOTTE", theme)
     # les photos et l'image de travail sont rendues au système (sous Linux)
     del avatars, entries
