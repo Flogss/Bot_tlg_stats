@@ -20,7 +20,7 @@ from telegram import (
     User,
 )
 from telegram.constants import ChatType
-from telegram.ext import Application, CommandHandler, ContextTypes
+from telegram.ext import Application, CommandHandler, ContextTypes, filters
 
 from card import Entry, format_eur, render, rend_memoire, warmup
 
@@ -52,9 +52,10 @@ ADMIN_COMMANDS = PUBLIC_COMMANDS + [
 ]
 
 PRIX_TOTAL = 500
-# l'ID donné (5635173250) sous ses deux formes Telegram : groupe simple ou supergroupe
-PRIX_CHATS = {-5635173250, -1005635173250}  # ancien groupe : /prix et l'ancienne cagnotte
-NOUVEAU_CHATS = {-5343914588, -1005343914588}  # 2e groupe : image noir et or, cagnotte à part
+# IDs donnés sous leurs deux formes Telegram : groupe simple ou supergroupe/canal
+ANCIEN_CHATS = {-5635173250, -1005635173250}  # ancien groupe : garde l'ancienne cagnotte
+NOUVEAU_CHATS = {-6033445412, -1006033445412}  # 2e canal : /prix, image noir et or, cagnotte à part
+PRIX_CHATS = NOUVEAU_CHATS
 
 _lock = asyncio.Lock()
 _admin_scoped_chats: set[int] = set()
@@ -68,11 +69,11 @@ def load() -> dict:
     with open(DATA_FILE, encoding="utf-8") as f:
         data = json.load(f)
     # réparation unique : les versions précédentes ont pu mettre l'ancienne cagnotte de côté ou
-    # dans le groupe 5343914588 ; tout revient au groupe 5635173250 (via chat_data).
+    # dans l'ancien 2e groupe 5343914588 ; tout revient au groupe 5635173250 (via chat_data).
     if not data.get("repare_v3"):
         chats = data.setdefault("chats", {})
         ancienne = data.pop("users", {})
-        for cid in NOUVEAU_CHATS:
+        for cid in (-5343914588, -1005343914588):
             if str(cid) in chats:
                 fusionner(ancienne, chats.pop(str(cid))["users"])
         if ancienne:
@@ -102,7 +103,7 @@ def chat_data(data: dict, chat_id: int) -> dict:
     chats = data.setdefault("chats", {})
     cd = chats.setdefault(str(chat_id), {"users": {}})
     # ancienne version (une seule cagnotte) : elle revient au groupe 5635173250
-    if "users" in data and chat_id in PRIX_CHATS:
+    if "users" in data and chat_id in ANCIEN_CHATS:
         fusionner(cd["users"], data.pop("users"))
     return cd
 
@@ -414,8 +415,10 @@ def main() -> None:
     app = Application.builder().token(TOKEN).post_init(post_init).build()
     app.add_handler(CommandHandler(["start", "aide", "help"], cmd_start))
     app.add_handler(CommandHandler("top", cmd_top))
-    app.add_handler(CommandHandler("cagnotte", cmd_cagnotte))
-    app.add_handler(CommandHandler("prix", cmd_prix))
+    # dans un canal les commandes arrivent comme "channel_post" (sans auteur : pas de /top)
+    messages_et_canaux = filters.UpdateType.MESSAGES | filters.UpdateType.CHANNEL_POST
+    app.add_handler(CommandHandler("cagnotte", cmd_cagnotte, filters=messages_et_canaux))
+    app.add_handler(CommandHandler("prix", cmd_prix, filters=messages_et_canaux))
     app.add_handler(CommandHandler("solde", cmd_solde))
     app.add_handler(CommandHandler("ajouter", cmd_ajouter))
     app.add_handler(CommandHandler("supprimer", cmd_supprimer))

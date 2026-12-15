@@ -8,7 +8,7 @@ Bot qui additionne les montants de chacun et affiche la cagnotte sous forme d'im
 |---|---|---|
 | `/top 50` | tout le monde | ajoute 50 € à ton total |
 | `/cagnotte` | tout le monde | envoie l'image de la cagnotte |
-| `/prix` | tout le monde | 500 € / (membres du groupe − 1), seulement dans le groupe 5635173250 |
+| `/prix` | tout le monde | 500 € / (membres du groupe − 1), seulement dans le canal 6033445412 |
 | `/aide` | tout le monde | aide |
 | `/solde @pseudo 120` | admin | fixe le solde d'un utilisateur |
 | `/ajouter @pseudo -30` | admin | ajoute / retire un montant |
