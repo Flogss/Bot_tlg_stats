@@ -42,7 +42,7 @@ PUBLIC_COMMANDS = [
     BotCommand("top", "Ajouter un montant : /top 50"),
     BotCommand("cagnotte", "Voir la cagnotte et le classement"),
     BotCommand("aide", "Afficher l'aide"),
-    BotCommand("prix", "Prix par personne : 600 € / (membres - 2)"),
+    BotCommand("prix", "Prix par personne : 600 € / (membres - 1)"),
 ]
 ADMIN_COMMANDS = PUBLIC_COMMANDS + [
     BotCommand("solde", "Admin : fixer le solde d'un utilisateur"),
@@ -238,7 +238,7 @@ HELP_TEXT = (
     "💰 <b>Bot Cagnotte</b>\n\n"
     "/top <i>montant</i> — ajoute ton montant (ex : <code>/top 25,50</code>)\n"
     "/cagnotte — affiche la cagnotte et le classement\n"
-    "/prix — 600 € divisés par (membres − 2)\n"
+    "/prix — 600 € divisés par (membres − 1)\n"
 )
 ADMIN_HELP = (
     "\n🔐 <b>Admin</b> (en réponse à un message, ou avec @pseudo / ID) :\n"
@@ -299,8 +299,8 @@ async def cmd_cagnotte(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 def prix_par_personne(membres: int) -> float | None:
-    """membres compte aussi le bot ; on retire 2 (le bot + une personne)."""
-    payeurs = membres - 2
+    """membres compte aussi le bot ; on retire 1 (le bot)."""
+    payeurs = membres - 1
     return round(PRIX_TOTAL / payeurs, 2) if payeurs > 0 else None
 
 
@@ -315,8 +315,8 @@ async def cmd_prix(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.effective_message.reply_text(f"❌ Pas assez de membres ({membres}).")
         return
     await update.effective_message.reply_html(
-        f"💸 {membres} membres − 2 = <b>{membres - 2}</b> personnes\n"
-        f"{PRIX_TOTAL} / {membres - 2} = <b>{format_eur(prix)}</b> par personne"
+        f"💸 {membres} membres − 1 = <b>{membres - 1}</b> personnes\n"
+        f"{PRIX_TOTAL} / {membres - 1} = <b>{format_eur(prix)}</b> par personne"
     )
 
 
