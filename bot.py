@@ -42,6 +42,7 @@ PUBLIC_COMMANDS = [
     BotCommand("top", "Ajouter un montant : /top 50"),
     BotCommand("cagnotte", "Voir la cagnotte et le classement"),
     BotCommand("aide", "Afficher l'aide"),
+    BotCommand("prix", "Prix par personne : 600 € / (membres - 2)"),
 ]
 ADMIN_COMMANDS = PUBLIC_COMMANDS + [
     BotCommand("solde", "Admin : fixer le solde d'un utilisateur"),
@@ -58,7 +59,7 @@ _admin_scoped_chats: set[int] = set()
 
 def load() -> dict:
     if not os.path.exists(DATA_FILE):
-        return {"users": {}}
+        return {"chats": {}}
     with open(DATA_FILE, encoding="utf-8") as f:
         return json.load(f)
 
@@ -68,6 +69,15 @@ def save(data: dict) -> None:
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     os.replace(tmp, DATA_FILE)
+
+
+def chat_data(data: dict, chat_id: int) -> dict:
+    """Stats propres à chaque groupe : data["chats"][id] = {"users": {...}}."""
+    chats = data.setdefault("chats", {})
+    # ancienne version (une seule cagnotte) : elle revient au premier groupe qui utilise le bot
+    if str(chat_id) not in chats and "users" in data and chat_id < 0:
+        chats[str(chat_id)] = {"users": data.pop("users")}
+    return chats.setdefault(str(chat_id), {"users": {}})
 
 
 def display_name(user: User) -> str:
@@ -200,6 +210,7 @@ HELP_TEXT = (
     "💰 <b>Bot Cagnotte</b>\n\n"
     "/top <i>montant</i> — ajoute ton montant (ex : <code>/top 25,50</code>)\n"
     "/cagnotte — affiche la cagnotte et le classement\n"
+    "/prix — 600 € divisés par (membres − 2)\n"
 )
 ADMIN_HELP = (
     "\n🔐 <b>Admin</b> (en réponse à un message, ou avec @pseudo / ID) :\n"
@@ -229,12 +240,13 @@ async def cmd_top(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     async with _lock:
         data = load()
-        rec = upsert_user(data, update.effective_user)
+        cd = chat_data(data, update.effective_chat.id)
+        rec = upsert_user(cd, update.effective_user)
         rec["amount"] = round(rec["amount"] + amount, 2)
         save(data)
 
     await context.bot.send_chat_action(update.effective_chat.id, "upload_photo")
-    image, total, _ = await build_card(context, data)
+    image, total, _ = await build_card(context, cd)
     await msg.reply_photo(
         image,
         caption=f"✅ <b>+{format_eur(amount)}</b> pour {html.escape(rec['name'])} · "
@@ -247,13 +259,42 @@ async def cmd_cagnotte(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     await ensure_admin_menu(update, context)
     async with _lock:
         data = load()
+        cd = chat_data(data, update.effective_chat.id)
+        save(data)
     await context.bot.send_chat_action(update.effective_chat.id, "upload_photo")
-    image, total, users = await build_card(context, data)
+    image, total, users = await build_card(context, cd)
 
     caption = f"💰 Cagnotte : <b>{format_eur(total)}</b>"
     if users:
         caption += f"\n👑 En tête : <b>{html.escape(users[0][1].get('name', ''))}</b> ({format_eur(users[0][1]['amount'])})"
     await update.effective_message.reply_photo(image, caption=caption, parse_mode="HTML")
+
+
+PRIX_TOTAL = 600
+# l'ID donné (5635173250) sous ses deux formes Telegram : groupe simple ou supergroupe
+PRIX_CHATS = {-5635173250, -1005635173250}
+
+
+def prix_par_personne(membres: int) -> float | None:
+    """membres compte aussi le bot ; on retire 2 (le bot + une personne)."""
+    payeurs = membres - 2
+    return round(PRIX_TOTAL / payeurs, 2) if payeurs > 0 else None
+
+
+async def cmd_prix(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat = update.effective_chat
+    if chat.id not in PRIX_CHATS:
+        await update.effective_message.reply_text("❌ /prix ne marche que dans le groupe prévu.")
+        return
+    membres = await context.bot.get_chat_member_count(chat.id)
+    prix = prix_par_personne(membres)
+    if prix is None:
+        await update.effective_message.reply_text(f"❌ Pas assez de membres ({membres}).")
+        return
+    await update.effective_message.reply_html(
+        f"💸 {membres} membres − 2 = <b>{membres - 2}</b> personnes\n"
+        f"{PRIX_TOTAL} / {membres - 2} = <b>{format_eur(prix)}</b> par personne"
+    )
 
 
 # ---------- Commandes admin ----------
@@ -272,12 +313,13 @@ async def cmd_solde(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     msg = update.effective_message
     async with _lock:
         data = load()
-        uid, name, rest = await resolve_target(update, data, list(context.args))
+        cd = chat_data(data, update.effective_chat.id)
+        uid, name, rest = await resolve_target(update, cd, list(context.args))
         amount = parse_amount("".join(rest)) if rest else None
         if uid is None or amount is None:
             await msg.reply_html("Utilisation : <code>/solde @pseudo 120</code> (ou en réponse à un message : <code>/solde 120</code>)")
             return
-        data["users"][uid]["amount"] = amount
+        cd["users"][uid]["amount"] = amount
         save(data)
     await msg.reply_html(f"✏️ Solde de <b>{html.escape(name)}</b> fixé à <b>{format_eur(amount)}</b>")
 
@@ -289,12 +331,13 @@ async def cmd_ajouter(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     msg = update.effective_message
     async with _lock:
         data = load()
-        uid, name, rest = await resolve_target(update, data, list(context.args))
+        cd = chat_data(data, update.effective_chat.id)
+        uid, name, rest = await resolve_target(update, cd, list(context.args))
         amount = parse_amount("".join(rest)) if rest else None
         if uid is None or amount is None:
             await msg.reply_html("Utilisation : <code>/ajouter @pseudo 30</code> ou <code>/ajouter @pseudo -30</code>")
             return
-        rec = data["users"][uid]
+        rec = cd["users"][uid]
         rec["amount"] = round(rec.get("amount", 0) + amount, 2)
         save(data)
     sign = "+" if amount >= 0 else ""
@@ -308,11 +351,12 @@ async def cmd_supprimer(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     msg = update.effective_message
     async with _lock:
         data = load()
-        uid, name, _ = await resolve_target(update, data, list(context.args))
+        cd = chat_data(data, update.effective_chat.id)
+        uid, name, _ = await resolve_target(update, cd, list(context.args))
         if uid is None:
             await msg.reply_html("Utilisation : <code>/supprimer @pseudo</code> (ou en réponse à un message)")
             return
-        data["users"].pop(uid, None)
+        cd["users"].pop(uid, None)
         save(data)
     await msg.reply_html(f"🗑 <b>{html.escape(name)}</b> a été retiré du top.")
 
@@ -322,10 +366,12 @@ async def cmd_reset(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await _deny(update):
         return
     if context.args != ["confirmer"]:
-        await update.effective_message.reply_html("⚠️ Ceci efface toute la cagnotte. Tape <code>/reset confirmer</code> pour valider.")
+        await update.effective_message.reply_html("⚠️ Ceci efface toute la cagnotte de ce groupe. Tape <code>/reset confirmer</code> pour valider.")
         return
     async with _lock:
-        save({"users": {}})
+        data = load()
+        chat_data(data, update.effective_chat.id)["users"] = {}
+        save(data)
     await update.effective_message.reply_text("🔄 Cagnotte remise à zéro.")
 
 
@@ -346,6 +392,7 @@ def main() -> None:
     app.add_handler(CommandHandler(["start", "aide", "help"], cmd_start))
     app.add_handler(CommandHandler("top", cmd_top))
     app.add_handler(CommandHandler("cagnotte", cmd_cagnotte))
+    app.add_handler(CommandHandler("prix", cmd_prix))
     app.add_handler(CommandHandler("solde", cmd_solde))
     app.add_handler(CommandHandler("ajouter", cmd_ajouter))
     app.add_handler(CommandHandler("supprimer", cmd_supprimer))
